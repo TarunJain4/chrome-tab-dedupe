@@ -1,0 +1,117 @@
+# Chrome Tab Dedupe
+
+A native macOS app that finds and closes duplicate Chrome tabs — no browser
+extension required. Built because a corporate Chrome policy blocked all
+tab-management extensions, but the underlying problem (hundreds of duplicate
+tabs, high RAM usage) still needed solving.
+
+It's a real double-clickable, pinnable `.app`, not a script you have to run
+from a terminal.
+
+![platform](https://img.shields.io/badge/platform-macOS-lightgrey)
+![license](https://img.shields.io/badge/license-MIT-green)
+
+## Why this exists
+
+Chrome exposes a scriptable AppleScript/JavaScript-for-Automation dictionary
+on macOS. That's OS-level automation, not a browser extension — so an admin
+policy that blocks extensions has no effect on it. This app uses that
+dictionary directly to enumerate windows/tabs, detect duplicates, and close
+them, entirely through Apple's own scripting bridge. No extension, no
+third-party dependency, nothing to install beyond the app itself.
+
+## What it does
+
+1. **Indexes** every open tab across every Chrome window.
+2. **Auto-closes exact duplicates** — tabs with the byte-identical URL. Safe,
+   unambiguous, no confirmation needed.
+3. **Reviews near-duplicates** — tabs on the same page but with a different
+   link (tracking params, comment anchors, `?issueKey=` noise, etc.). These
+   are shown in a checklist, grouped by page, so you decide what to close
+   instead of risking a false merge (e.g. two different Google searches that
+   happen to share a path).
+4. **Summarizes** what got closed.
+
+The whole flow lives in one window with a visible progress bar — not a
+sequence of disconnected system dialogs.
+
+## Install
+
+Requires macOS. No dependencies, no package manager, no build step beyond
+`osacompile` (ships with macOS).
+
+```bash
+git clone https://github.com/TarunJain4/chrome-tab-dedupe.git
+cd chrome-tab-dedupe
+mkdir -p ~/Applications
+osacompile -l JavaScript -s -o ~/Applications/"Chrome Tab Dedupe.app" dedupe_chrome_tabs.js
+```
+
+The `-s` flag compiles it as a **stay-open** applet — it doesn't quit after
+each run, so you can pin it to the Dock and click it whenever you want a
+fresh scan.
+
+The first launch will prompt for **Automation** permission to control Google
+Chrome (System Settings → Privacy & Security → Automation). This is a
+standard, per-app, user-granted macOS permission — the app can't do anything
+outside of what that dialog explicitly allows.
+
+## Usage
+
+- Double-click the app, drag it to the Dock, or launch it via Spotlight.
+- Watch the progress bar (Indexing → Comparing → Closing).
+- If any near-duplicates are found, review the checklist — use **Select
+  All** / **Deselect All** per group, or check individual tabs — then click
+  **Close Selected** (or **Skip** to close nothing).
+- Click the Dock icon again anytime for another pass; it's still running,
+  just idle.
+
+## How it works
+
+Written in JavaScript for Automation (JXA), scripting Cocoa/AppKit directly
+via `ObjC.import('Cocoa')` — real native UI (`NSWindow`, `NSScrollView`,
+checkboxes, a progress bar), not AppleScript's plain `display dialog`/
+`choose from list`, which can't do sections, checkboxes, or per-section
+bulk actions.
+
+- Tabs are read via one atomic `tab.properties()` AppleEvent per tab
+  (url + title + id together), not three separate property reads — fewer
+  round-trips, and immune to a tab changing mid-scan between reads.
+- Exact-duplicate detection uses a `Set`; near-duplicate grouping uses a
+  `Map` keyed by the URL with its query string and fragment stripped.
+- Tabs are closed by stable Chrome-assigned window/tab ID, never by list
+  index (closing earlier tabs would otherwise shift the indices of the
+  rest).
+- The window is a "stay-open" applet (`osacompile -s`) with `run`/`reopen`
+  handlers, so it behaves like a normal pinned Dock app instead of quitting
+  after each use.
+
+## Development journey
+
+This started as a same-day proof of concept and went through several real
+hardening passes — see the [commit history](../../commits/main) for the
+full story, and [closed issues](../../issues?q=is%3Aissue+is%3Aclosed) for
+the specific bugs found and fixed along the way:
+
+1. **POC** — exact-URL-match duplicate detection, compiled AppleScript app.
+2. **Real usage gap found** — exact matching caught almost nothing on a real
+   406-tab session (0 exact duplicates, but 28 near-duplicate groups). Added
+   a review step for tabs that share a page but differ by tracking params.
+3. **AppleScript-specific bugs found via live testing** — case-insensitive
+   string comparison by default, `repeat...in` loop variables being live
+   references that silently fail identity comparisons, and `progress`
+   properties getting misdirected to Chrome when set inside the wrong
+   `tell` block.
+4. **UX rewrite** — AppleScript's `choose from list` can't do checkboxes,
+   sections, or per-section bulk actions, so the whole UI layer was rewritten
+   in JXA driving real AppKit controls.
+5. **Hardening pass** — a staff-engineer-style review for correctness,
+   clean/DRY, security, and performance, plus more live-testing catches: a
+   native-close-button modal hang, a `NSButton.state` type-coercion bug that
+   silently broke tab selection, and a batched-fetch approach that traded a
+   real correctness risk for speed before landing on an atomic per-tab fetch
+   instead.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
