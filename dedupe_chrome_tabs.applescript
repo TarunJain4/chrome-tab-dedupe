@@ -21,6 +21,18 @@ set seenExact to {}
 set autoClose to {}
 set candidates to {}
 
+-- Visible progress: this can take a while on a large tab count, and with
+-- no feedback the app looks hung/broken. Shows a native progress window.
+-- Tracked per-window (one cheap "count of every window" call) rather than
+-- per-tab, to avoid a second full tab-by-tab traversal just to size the bar.
+tell application "Google Chrome"
+    set winCount to count of (every window)
+end tell
+set progress total steps to winCount
+set progress completed steps to 0
+set progress description to "Chrome Tab Dedupe"
+set progress additional description to "Scanning " & winCount & " window(s)…"
+
 considering case
     tell application "Google Chrome"
         repeat with w in (every window)
@@ -36,11 +48,13 @@ considering case
                     set end of candidates to {winId, id of t, tName, tURL, normKey}
                 end if
             end repeat
+            set progress completed steps to (progress completed steps) + 1
         end repeat
     end tell
 end considering
 
 -- Pass 1: auto-close exact URL duplicates (unambiguous, no review needed).
+set progress additional description to "Closing " & (count of autoClose) & " exact duplicate(s)…"
 set autoClosedList to {}
 tell application "Google Chrome"
     repeat with rec in autoClose
@@ -50,6 +64,9 @@ tell application "Google Chrome"
         end try
     end repeat
 end tell
+
+-- Done with the scan/close phase — clear progress before any modal dialogs.
+set progress total steps to 0
 
 -- Pass 2: group survivors by URL with query/fragment stripped. Groups of 2+
 -- share a page but differ by tracking params, comment anchors, etc. — these
@@ -88,10 +105,12 @@ if (count of dupKeys) > 0 then
     set reviewRows to {}
     set reviewLookup to {}
     considering case
-        repeat with k in dupKeys
+        repeat with kRaw in dupKeys
+            set k to contents of kRaw
             set end of reviewRows to ("── " & k & " ──  (section label — selecting this does nothing)")
             set end of reviewLookup to {0, 0}
-            repeat with c in candidates
+            repeat with cRaw in candidates
+                set c to contents of cRaw
                 if (item 5 of c) is k then
                     set end of reviewRows to ((item 3 of c) & "  —  " & (item 4 of c))
                     set end of reviewLookup to {item 1 of c, item 2 of c}
@@ -104,7 +123,8 @@ if (count of dupKeys) > 0 then
 
     if userChoice is not false then
         considering case
-            repeat with chosenRow in userChoice
+            repeat with chosenRaw in userChoice
+                set chosenRow to contents of chosenRaw
                 repeat with i from 1 to count of reviewRows
                     if (item i of reviewRows) is chosenRow then
                         set lk to item i of reviewLookup
