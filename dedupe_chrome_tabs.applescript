@@ -48,7 +48,7 @@ considering case
                     set end of candidates to {winId, id of t, tName, tURL, normKey}
                 end if
             end repeat
-            set progress completed steps to (progress completed steps) + 1
+            tell me to set progress completed steps to (progress completed steps) + 1
         end repeat
     end tell
 end considering
