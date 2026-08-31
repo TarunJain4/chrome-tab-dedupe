@@ -1,4 +1,5 @@
 ObjC.import('Cocoa')
+ObjC.import('QuartzCore')
 
 // Flipped container view so (0,0) is top-left and Y increases downward —
 // makes top-down row layout arithmetic straightforward.
@@ -18,8 +19,16 @@ var appState = {
     win: null,
     busy: false,       // reentrancy guard — reopen() while a run is already in flight is a no-op
     reviewRows: [],     // flat list of {checkbox, winId, tabId, label, groupIndex} for the active review screen
-    reviewAction: null  // 'close' | 'skip', set by the review buttons
+    reviewAction: null, // 'close' | 'skip', set by the review buttons
+    contentContainer: null, // view below the header that each state's clearContentView()/rebuild targets
+    stepLabels: []      // the 3 breadcrumb NSTextFields built once in getOrCreateWindow(), restyled by setActiveStep()
 }
+
+// Height of the persistent header (breadcrumb + divider) that survives every
+// clearContentView() call, so all three states share the same top strip
+// instead of each one completely swapping the window's content (issue #11).
+var HEADER_HEIGHT = 44
+var STEP_NAMES = ["Scan", "Review", "Summary"]
 
 // Shared factory for the small stateless click handlers below — each one
 // just mutates appState and/or stops the current modal loop.
@@ -125,6 +134,66 @@ function makeButton(frame, title, target, action, tag) {
     return btn
 }
 
+// ---------- Persistent header / step breadcrumb ----------
+// Built once by getOrCreateWindow() and never rebuilt afterwards — this is
+// what makes the three states read as one app progressing through steps
+// ("1 Scan → 2 Review → 3 Summary") instead of three unrelated screens that
+// happen to share a window (issue #11).
+
+function buildStepBreadcrumb(headerView, width) {
+    var stepWidth = 90
+    var arrowWidth = 26
+    var totalWidth = stepWidth * STEP_NAMES.length + arrowWidth * (STEP_NAMES.length - 1)
+    var x = (width - totalWidth) / 2
+    var y = (HEADER_HEIGHT - 20) / 2
+    var labels = []
+
+    for (var i = 0; i < STEP_NAMES.length; i++) {
+        var stepLabel = makeLabel($.NSMakeRect(x, y, stepWidth, 20), (i + 1) + "  " + STEP_NAMES[i], {
+            alignment: $.NSTextAlignmentCenter,
+            size: 12
+        })
+        headerView.addSubview(stepLabel)
+        labels.push(stepLabel)
+        x += stepWidth
+
+        if (i < STEP_NAMES.length - 1) {
+            var arrow = makeLabel($.NSMakeRect(x, y, arrowWidth, 20), "→", {
+                alignment: $.NSTextAlignmentCenter,
+                size: 12
+            })
+            headerView.addSubview(arrow)
+            x += arrowWidth
+        }
+    }
+    return labels
+}
+
+// Restyles the breadcrumb built above so the current step reads as bold and
+// the others as dimmed — same three NSTextFields persist across states,
+// only their styling changes.
+function setActiveStep(stepIndex) {
+    var labels = appState.stepLabels
+    for (var i = 0; i < labels.length; i++) {
+        var active = i === stepIndex
+        labels[i].font = active ? $.NSFont.boldSystemFontOfSize(12) : $.NSFont.systemFontOfSize(12)
+        labels[i].textColor = active ? $.NSColor.labelColor : $.NSColor.secondaryLabelColor
+    }
+}
+
+// Cross-fades the content container between states instead of an instant
+// swap (issue #11, part 2). Standard CATransition-on-layer recipe: attach
+// the transition as an animation on the container's backing layer, then
+// perform the ordinary subview add/remove synchronously right after —
+// AppKit/QuartzCore interpolate that swap instead of showing a hard cut.
+function beginContentFade() {
+    var container = appState.contentContainer
+    var transition = $.CATransition.animation
+    transition.duration = 0.25
+    transition.type = $.kCATransitionFade
+    container.layer.addAnimationForKey(transition, "dedupeContentFade")
+}
+
 function getOrCreateWindow() {
     if (appState.win) return appState.win
     var win = $.NSWindow.alloc.initWithContentRectStyleMaskBackingDefer(
@@ -137,12 +206,38 @@ function getOrCreateWindow() {
     win.minSize = $.NSMakeSize(460, 320)
     win.center
     win.delegate = windowDelegate
+
+    var cv = win.contentView
+    var bw = cv.frame.size.width
+    var bh = cv.frame.size.height
+
+    // Header: fixed height, pinned to the top edge (bottom margin flexible),
+    // same anchoring idiom as ANCHOR_BOTTOM_RIGHT below but for the top.
+    var headerView = $.NSView.alloc.initWithFrame($.NSMakeRect(0, bh - HEADER_HEIGHT, bw, HEADER_HEIGHT))
+    headerView.autoresizingMask = $.NSViewWidthSizable | $.NSViewMinYMargin
+    cv.addSubview(headerView)
+    appState.stepLabels = buildStepBreadcrumb(headerView, bw)
+
+    var divider = $.NSBox.alloc.initWithFrame($.NSMakeRect(0, 0, bw, 1))
+    divider.boxType = $.NSBoxSeparator
+    divider.autoresizingMask = $.NSViewWidthSizable
+    headerView.addSubview(divider)
+
+    // Content container: everything below the header. Each state's
+    // clearContentView()/rebuild targets this view, not win.contentView, so
+    // the header above it is never touched by a state swap.
+    var contentContainer = $.NSView.alloc.initWithFrame($.NSMakeRect(0, 0, bw, bh - HEADER_HEIGHT))
+    contentContainer.autoresizingMask = $.NSViewWidthSizable | $.NSViewHeightSizable
+    contentContainer.wantsLayer = true
+    cv.addSubview(contentContainer)
+    appState.contentContainer = contentContainer
+
     appState.win = win
     return win
 }
 
-function clearContentView(win) {
-    var subviews = win.contentView.subviews
+function clearContentView(view) {
+    var subviews = view.subviews
     var toRemove = []
     for (var i = 0; i < subviews.count; i++) toRemove.push(subviews.objectAtIndex(i))
     for (var i = 0; i < toRemove.length; i++) toRemove[i].removeFromSuperview
@@ -156,8 +251,10 @@ var ANCHOR_BOTTOM_RIGHT = $.NSViewMinXMargin | $.NSViewMaxYMargin
 // ---------- Scanning state ----------
 
 function showScanningState(win, initialText) {
-    clearContentView(win)
-    var cv = win.contentView
+    beginContentFade()
+    var cv = appState.contentContainer
+    clearContentView(cv)
+    setActiveStep(0)
     var bw = cv.frame.size.width
     var bh = cv.frame.size.height
     var vCenterMask = $.NSViewMinYMargin | $.NSViewMaxYMargin
@@ -192,10 +289,12 @@ function updateScanning(ui, text, fraction) {
 // is the subset the user checked (only meaningful when action === 'close').
 
 function showReviewState(win, groups) {
-    clearContentView(win)
+    beginContentFade()
+    var cv = appState.contentContainer
+    clearContentView(cv)
+    setActiveStep(1)
     appState.reviewRows = []
     appState.reviewAction = null
-    var cv = win.contentView
     var contentWidth = cv.frame.size.width
     var contentHeight = cv.frame.size.height
 
@@ -270,8 +369,10 @@ function showReviewState(win, groups) {
 // ---------- Summary state ----------
 
 function showSummaryState(win, autoClosedLabels, userClosedLabels, failedAutoCloseCount, failedCloseCount) {
-    clearContentView(win)
-    var cv = win.contentView
+    beginContentFade()
+    var cv = appState.contentContainer
+    clearContentView(cv)
+    setActiveStep(2)
     var bw = cv.frame.size.width
     var bh = cv.frame.size.height
     var maxLines = 20
