@@ -32,8 +32,9 @@ third-party dependency, nothing to install beyond the app itself.
    happen to share a path).
 4. **Summarizes** what got closed.
 
-The whole flow lives in one window with a visible progress bar — not a
-sequence of disconnected system dialogs.
+The whole flow lives in one window with a persistent step breadcrumb
+(Scan → Review → Summary) and a visible progress bar — not a sequence of
+disconnected system dialogs.
 
 ## Install
 
@@ -85,6 +86,9 @@ bulk actions.
 - The window is a "stay-open" applet (`osacompile -s`) with `run`/`reopen`
   handlers, so it behaves like a normal pinned Dock app instead of quitting
   after each use.
+- A persistent header (step breadcrumb + divider) stays fixed above the
+  content area across all three states; only the content below it is
+  rebuilt on each transition, with a brief cross-fade instead of a hard cut.
 
 ## Development journey
 
@@ -111,6 +115,10 @@ the specific bugs found and fixed along the way:
    silently broke tab selection, and a batched-fetch approach that traded a
    real correctness risk for speed before landing on an atomic per-tab fetch
    instead.
+6. **Cohesion pass** — the scan/review/summary states originally swapped the
+   window's entire content on every transition, reading as three unrelated
+   screens. Added a persistent step breadcrumb and cross-faded state
+   transitions so the flow reads as one app progressing through steps.
 
 ## License
 
