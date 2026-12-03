@@ -30,7 +30,8 @@ third-party dependency, nothing to install beyond the app itself.
    are shown in a checklist, grouped by page, so you decide what to close
    instead of risking a false merge (e.g. two different Google searches that
    happen to share a path).
-4. **Summarizes** what got closed.
+4. **Summarizes** what got closed, and how many tabs it could not read or
+   left alone because they changed mid-run.
 
 The whole flow lives in one window with a visible progress bar — not a
 sequence of disconnected system dialogs.
@@ -56,6 +57,21 @@ Chrome (System Settings → Privacy & Security → Automation). This is a
 standard, per-app, user-granted macOS permission — the app can't do anything
 outside of what that dialog explicitly allows.
 
+### Updating
+
+A stay-open app keeps running the code it was launched with, and clicking
+its Dock icon only reopens that old process. To pick up a new build, quit the
+app (app menu → Quit), delete the old bundle, and run the `osacompile`
+command again. Compiling over an existing bundle ignores `-s`.
+
+```bash
+rm -rf ~/Applications/"Chrome Tab Dedupe.app"
+osacompile -l JavaScript -s -o ~/Applications/"Chrome Tab Dedupe.app" dedupe_chrome_tabs.js
+```
+
+The Automation prompt appears again, because the rebuilt app is a new
+ad-hoc-signed binary.
+
 ## Usage
 
 - Double-click the app, drag it to the Dock, or launch it via Spotlight.
@@ -63,8 +79,11 @@ outside of what that dialog explicitly allows.
 - If any near-duplicates are found, review the checklist — use **Select
   All** / **Deselect All** per group, or check individual tabs — then click
   **Close Selected** (or **Skip** to close nothing).
-- Click the Dock icon again anytime for another pass; it's still running,
-  just idle.
+- Close the window (red button) or click **Done** to stop; the app stays
+  running, idle. Closing mid-scan stops the scan.
+- Click the Dock icon again anytime for another pass. While a pass is on
+  screen — scanning, reviewing, or minimized — it only brings that window
+  forward, so your checkbox selections are never thrown away.
 
 ## How it works
 
@@ -79,12 +98,22 @@ bulk actions.
   round-trips, and immune to a tab changing mid-scan between reads.
 - Exact-duplicate detection uses a `Set`; near-duplicate grouping uses a
   `Map` keyed by the URL with its query string and fragment stripped.
-- Tabs are closed by stable Chrome-assigned window/tab ID, never by list
-  index (closing earlier tabs would otherwise shift the indices of the
-  rest).
+- Windows and tabs are listed once as stable Chrome-assigned IDs and read
+  and closed by ID, never by list index. A scan of a thousand tabs takes tens
+  of seconds, and a list position taken early points at a different tab once
+  one is closed — the scan would skip tabs or read one twice, and a tab read
+  twice looks like an exact duplicate of itself.
+- Just before closing a tab, its current URL is compared with the URL it was
+  indexed with. A tab you navigated elsewhere during the scan, or while the
+  review list was open, is left alone and counted in the summary.
 - The window is a "stay-open" applet (`osacompile -s`) with `run`/`reopen`
   handlers, so it behaves like a normal pinned Dock app instead of quitting
   after each use.
+- Nothing blocks waiting for you. Scanning and closing run in short slices on
+  a run-loop timer, and the review and summary screens are shown and left,
+  with the buttons driving the next step. A handler parked in a modal loop
+  can't service the Dock's next `reopen`, so a window minimized during that
+  loop could never be brought back.
 
 ## Development journey
 
@@ -111,6 +140,12 @@ the specific bugs found and fixed along the way:
    silently broke tab selection, and a batched-fetch approach that traded a
    real correctness risk for speed before landing on an atomic per-tab fetch
    instead.
+6. **Event-driven rewrite** — the modal loops themselves were the flakiness:
+   a minimized window during a modal session left a pinned app that ignored
+   Dock clicks until force-quit. Replaced with a timer-stepped, non-blocking
+   flow. Also fixed `NSButton.tag` reading back as a string, which had kept
+   **Select All** / **Deselect All** from ever matching a row, and made the
+   scan immune to tabs opening, closing, moving, or navigating mid-run.
 
 ## License
 
