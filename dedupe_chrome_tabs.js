@@ -1,15 +1,5 @@
 ObjC.import('Cocoa')
 
-// Flipped container view so (0,0) is top-left and Y increases downward —
-// makes top-down row layout arithmetic straightforward.
-ObjC.registerSubclass({
-    name: 'DedupeFlippedView',
-    superclass: 'NSView',
-    methods: {
-        'isFlipped': { types: ['BOOL', []], implementation: function () { return true } }
-    }
-})
-
 // Module-level state read/written by click handlers, the window delegate,
 // and the step timer. A single mutable object rather than scattered
 // globals, since ObjC.registerSubclass implementations are defined once at
@@ -274,6 +264,14 @@ function updateScanning(ui, text, fraction) {
 // ---------- Review state ----------
 // groups: array of { key: string, rows: [{winId, tabId, url, label}] }
 // Returns once the screen is up; Close Selected / Skip drive what happens next.
+//
+// The rows live in a flipped container (top-left origin), so the list opens
+// at the top and stays there as the window is resized, and every row
+// stretches or anchors to the right edge so the list fills the window. The
+// container is an NSTableRowView because it is flipped natively and draws
+// nothing. A subclass overriding isFlipped in JS does the same job, but
+// AppKit calls it throughout every layout and scroll pass, which roughly
+// doubled CPU while scrolling a long list.
 
 function showReviewState(win, groups) {
     appState.phase = 'review'
@@ -287,7 +285,10 @@ function showReviewState(win, groups) {
     scrollView.hasVerticalScroller = true
     scrollView.autoresizingMask = $.NSViewWidthSizable | $.NSViewHeightSizable
 
-    var container = $.DedupeFlippedView.alloc.initWithFrame($.NSMakeRect(0, 0, contentWidth - 20, 100))
+    var width = scrollView.contentSize.width
+
+    var container = $.NSTableRowView.alloc.initWithFrame($.NSMakeRect(0, 0, width, 100))
+    container.autoresizingMask = $.NSViewWidthSizable
 
     var y = 12
     var rowH = 22
@@ -296,23 +297,31 @@ function showReviewState(win, groups) {
     for (var g = 0; g < groups.length; g++) {
         var group = groups[g]
 
-        var header = makeLabel($.NSMakeRect(12, y, contentWidth - 260, rowH), group.key, { bold: true, size: 12, truncatesMiddle: true })
+        var header = makeLabel($.NSMakeRect(12, y, width - 260, rowH), group.key, {
+            bold: true,
+            size: 12,
+            truncatesMiddle: true,
+            autoresizingMask: $.NSViewWidthSizable
+        })
         container.addSubview(header)
 
-        var selAllBtn = makeButton($.NSMakeRect(contentWidth - 240, y - 3, 95, 24), "Select All", selectAllHandler, 'clicked:', g)
+        var selAllBtn = makeButton($.NSMakeRect(width - 240, y - 3, 95, 24), "Select All", selectAllHandler, 'clicked:', g)
+        selAllBtn.autoresizingMask = $.NSViewMinXMargin
         container.addSubview(selAllBtn)
 
-        var deselAllBtn = makeButton($.NSMakeRect(contentWidth - 140, y - 3, 105, 24), "Deselect All", deselectAllHandler, 'clicked:', g)
+        var deselAllBtn = makeButton($.NSMakeRect(width - 140, y - 3, 105, 24), "Deselect All", deselectAllHandler, 'clicked:', g)
+        deselAllBtn.autoresizingMask = $.NSViewMinXMargin
         container.addSubview(deselAllBtn)
 
         y += rowH + 6
 
         for (var r = 0; r < group.rows.length; r++) {
             var row = group.rows[r]
-            var cb = $.NSButton.alloc.initWithFrame($.NSMakeRect(indent, y, contentWidth - indent - 20, rowH))
+            var cb = $.NSButton.alloc.initWithFrame($.NSMakeRect(indent, y, width - indent - 20, rowH))
             cb.setButtonType($.NSButtonTypeSwitch)
             cb.title = row.label
             cb.lineBreakMode = $.NSLineBreakByTruncatingMiddle
+            cb.autoresizingMask = $.NSViewWidthSizable
             cb.state = 0
             container.addSubview(cb)
             appState.reviewRows.push({ checkbox: cb, winId: row.winId, tabId: row.tabId, url: row.url, label: row.label, groupIndex: g })
@@ -321,7 +330,7 @@ function showReviewState(win, groups) {
         y += 14
     }
 
-    container.setFrameSize($.NSMakeSize(contentWidth - 20, Math.max(y, contentHeight - 50)))
+    container.setFrameSize($.NSMakeSize(width, y))
     scrollView.documentView = container
     cv.addSubview(scrollView)
 
@@ -388,6 +397,7 @@ function showSummaryState(win, lines) {
 
     var textView = $.NSTextView.alloc.initWithFrame($.NSMakeRect(0, 0, bw - 24, bh - 62))
     textView.editable = false
+    textView.autoresizingMask = $.NSViewWidthSizable
     textView.string = lines.join("\n")
     scrollView.documentView = textView
     cv.addSubview(scrollView)

@@ -79,6 +79,7 @@ ad-hoc-signed binary.
 - If any near-duplicates are found, review the checklist — use **Select
   All** / **Deselect All** per group, or check individual tabs — then click
   **Close Selected** (or **Skip** to close nothing).
+- The review list fills the window, so widen it to read long URLs.
 - Close the window (red button) or click **Done** to stop; the app stays
   running, idle. Closing mid-scan stops the scan.
 - Click the Dock icon again anytime for another pass. While a pass is on
@@ -145,7 +146,10 @@ the specific bugs found and fixed along the way:
    Dock clicks until force-quit. Replaced with a timer-stepped, non-blocking
    flow. Also fixed `NSButton.tag` reading back as a string, which had kept
    **Select All** / **Deselect All** from ever matching a row, and made the
-   scan immune to tabs opening, closing, moving, or navigating mid-run.
+   scan immune to tabs opening, closing, moving, or navigating mid-run. The
+   review list now resizes with the window, and scrolls at about half the
+   CPU after dropping a JS `isFlipped` override for a natively flipped
+   container.
 
 ## License
 
