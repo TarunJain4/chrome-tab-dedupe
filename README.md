@@ -29,7 +29,11 @@ third-party dependency, nothing to install beyond the app itself.
    link (tracking params, comment anchors, `?issueKey=` noise, etc.). These
    are shown in a checklist, grouped by page, so you decide what to close
    instead of risking a false merge (e.g. two different Google searches that
-   happen to share a path).
+   happen to share a path). Tabs on the same site with an identical title
+   but different pages — they look the same in the tab strip, like the iOS
+   and Android releases pages of one Firebase project — are listed in their
+   own groups. A shared title is a weaker signal than a shared URL, so
+   these are only ever offered for review.
 4. **Summarizes** what got closed, and how many tabs it could not read or
    left alone because they changed mid-run.
 

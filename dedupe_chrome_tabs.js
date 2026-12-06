@@ -87,6 +87,12 @@ function stripQueryAndFragment(url) {
     return idx === -1 ? url : url.substring(0, idx)
 }
 
+// Lowercased host of a URL, or "" for a URL with no authority such as about:blank.
+function hostOf(url) {
+    var m = url.match(/^[a-z][a-z0-9+.-]*:\/\/([^\/?#]*)/i)
+    return m ? m[1].toLowerCase() : ""
+}
+
 // ---------- Stepped work ----------
 // Chrome AppleEvents are synchronous, so a scan over hundreds of tabs would
 // freeze the window — no repaint, no close, no quit — for its whole length.
@@ -334,7 +340,7 @@ function showReviewState(win, groups) {
     scrollView.documentView = container
     cv.addSubview(scrollView)
 
-    var summaryText = groups.length + " group(s), " + appState.reviewRows.length + " tab(s) share a page with a different link (tracking params, comment anchors, etc.) — nothing is pre-selected."
+    var summaryText = groups.length + " group(s), " + appState.reviewRows.length + " tab(s) look alike: same page with a different link, or same title on one site — nothing is pre-selected."
     var summaryLabel = makeLabel($.NSMakeRect(12, 12, contentWidth - 220, 30), summaryText, {
         size: 10,
         autoresizingMask: $.NSViewWidthSizable | $.NSViewMaxYMargin
@@ -500,7 +506,15 @@ function indexStep(run) {
                             run.autoCloseList.push({ winId: winId, tabId: p.id, url: url, label: label })
                         } else {
                             run.seenExact.add(url)
-                            run.candidates.push({ winId: winId, tabId: p.id, url: url, label: label, key: stripQueryAndFragment(url) })
+                            run.candidates.push({
+                                winId: winId,
+                                tabId: p.id,
+                                url: url,
+                                label: label,
+                                key: stripQueryAndFragment(url),
+                                host: hostOf(url),
+                                title: String(p.title).trim()
+                            })
                         }
                     }
                 } catch (tabErr) {
@@ -518,7 +532,9 @@ function indexStep(run) {
     }
 }
 
-// In-memory grouping, no AppleEvents.
+// In-memory grouping, no AppleEvents. Tabs are grouped by URL minus query
+// and fragment; tabs that leave no group that way are then offered by site
+// and title (see sameTitleGroups). A tab is never in more than one group.
 function groupCandidates() {
     var run = appState.run
     var groupsMap = new Map()
@@ -528,11 +544,34 @@ function groupCandidates() {
         if (!groupsMap.has(c.key)) groupsMap.set(c.key, [])
         groupsMap.get(c.key).push(c)
     }, function () {
+        var ungrouped = []
         groupsMap.forEach(function (rows, key) {
             if (rows.length > 1) run.dupGroups.push({ key: key, rows: rows })
+            else ungrouped.push(rows[0])
         })
+        run.dupGroups = run.dupGroups.concat(sameTitleGroups(ungrouped))
         autoCloseExactDuplicates()
     })
+}
+
+// Groups tabs that show an identical title on the same host but have
+// different URLs: pages that look the same in the tab strip yet never merge
+// on URL, such as the iOS and Android releases pages of one console project.
+// A shared title is a much weaker signal than a shared URL, so these groups
+// are only ever listed for review and never closed automatically.
+function sameTitleGroups(tabs) {
+    var byTitle = new Map()
+    tabs.forEach(function (c) {
+        if (!c.host || !c.title) return
+        var key = c.host + "\n" + c.title
+        if (!byTitle.has(key)) byTitle.set(key, [])
+        byTitle.get(key).push(c)
+    })
+    var groups = []
+    byTitle.forEach(function (rows) {
+        if (rows.length > 1) groups.push({ key: "Same title on " + rows[0].host + ": " + rows[0].title, rows: rows })
+    })
+    return groups
 }
 
 // Auto-close unambiguous exact duplicates.
